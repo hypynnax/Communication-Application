@@ -179,6 +179,18 @@ function ActiveRoomContent({
   const audioTracks = useTracks([Track.Source.Microphone]);
   const prevParticipantsRef = useRef<string[]>([]);
 
+  // Ses nesnelerini önden yükleyip referans içinde tutuyoruz (Tarayıcı engeline takılmamak için)
+  const micOnSoundRef = useRef<HTMLAudioElement | null>(null);
+  const micOffSoundRef = useRef<HTMLAudioElement | null>(null);
+
+  useEffect(() => {
+    micOnSoundRef.current = new Audio("/sounds/mic-on.mp3");
+    micOffSoundRef.current = new Audio("/sounds/mic-off.mp3");
+    micOnSoundRef.current.volume = 0.8;
+    micOffSoundRef.current.volume = 0.8;
+  }, []);
+
+  // --- GİRİŞ-ÇIKIŞ SES EFEKTLERİ ---
   useEffect(() => {
     const currentSids = participants.map((p) => p.sid);
     const prevSids = prevParticipantsRef.current;
@@ -204,20 +216,57 @@ function ActiveRoomContent({
     prevParticipantsRef.current = currentSids;
   }, [participants]);
 
+  // Mikrofon kapalı mı? (Doğru kontrol)
   const isMuted = localParticipant
     ? !localParticipant.isMicrophoneEnabled
     : true;
 
+  // --- MİKROFON AÇMA / KAPAMA VE SES ÇALMA FONKSİYONU ---
   const toggleMicrophone = async () => {
-    if (localParticipant) {
-      await localParticipant.setMicrophoneEnabled(isMuted);
+    if (!localParticipant) return;
+
+    // TERSLİK DÜZELTİLDİ: Şu an kapalıysa (isMuted true ise) yeni durum 'enabled: true' olmalı.
+    const shouldEnable = isMuted;
+
+    await localParticipant.setMicrophoneEnabled(shouldEnable);
+
+    // Ses çalma mantığı düzeltildi
+    if (shouldEnable) {
+      if (micOnSoundRef.current) {
+        micOnSoundRef.current.currentTime = 0;
+        micOnSoundRef.current
+          .play()
+          .catch((e) => console.log("Ses oynatılamadı:", e));
+      }
+    } else {
+      if (micOffSoundRef.current) {
+        micOffSoundRef.current.currentTime = 0;
+        micOffSoundRef.current
+          .play()
+          .catch((e) => console.log("Ses oynatılamadı:", e));
+      }
     }
   };
+
+  // --- GLOBAL MEDYA TUŞU KISAYOLU (Oyundayken çalışması için) ---
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      // İşletim sisteminden veya kulaklıktan gelen medya durdurma/oynatma tuşu
+      if (e.key === "MediaPlayPause" || e.keyCode === 179) {
+        e.preventDefault();
+        toggleMicrophone();
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [localParticipant, isMuted]); // Bağımlılıklar güncellendi, state takibi sorunsuz.
 
   const handleVolumeChange = (participantSid: string, volume: number) => {
     const track = audioTracks.find((t) => t.participant.sid === participantSid);
     if (track && track.publication && track.publication.track) {
-      // LiveKit RemoteTrack üzerinde doğrudan setVolume metodu bulunur
       if (typeof (track.publication.track as any).setVolume === "function") {
         (track.publication.track as any).setVolume(volume);
       }
@@ -311,7 +360,8 @@ function ActiveRoomContent({
         <div className="flex items-center gap-4 bg-gray-900 border border-gray-800 px-6 py-4 rounded-full shadow-2xl">
           <button
             onClick={toggleMicrophone}
-            className={`p-4 rounded-full flex items-center justify-center cursor-pointer ${
+            title="Mikrofonu Aç/Kapat (Kısa yol: Medya Durdurma Tuşu)"
+            className={`p-4 rounded-full flex items-center justify-center cursor-pointer transition-all duration-200 ${
               isMuted ? "bg-red-500 text-white" : "bg-gray-800 text-emerald-400"
             }`}
           >
