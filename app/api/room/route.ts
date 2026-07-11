@@ -69,6 +69,7 @@ export async function GET(req: NextRequest) {
       canPublish: true,
       canPublishData: true,
       canSubscribe: true,
+      hidden: false,
     });
 
     return NextResponse.json({ token: await at.toJwt(), room });

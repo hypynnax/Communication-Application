@@ -78,7 +78,7 @@ export default function RoomPage({ params }: RoomPageProps) {
 
   const handleDisconnect = () => {
     setToken(null);
-    router.push("/");
+    router.push("/room");
   };
 
   // --- MODAL / MODERN HATA EKRANI ---
@@ -141,7 +141,15 @@ export default function RoomPage({ params }: RoomPageProps) {
           audio={{
             echoCancellation: true,
             noiseSuppression: true,
-            autoGainControl: false,
+            autoGainControl: true,
+          }}
+          options={{
+            publishDefaults: {
+              audioPreset: {
+                maxBitrate: 48000,
+              },
+              dtx: true,
+            },
           }}
           token={token || ""}
           serverUrl={LIVEKIT_SERVER_URL}
@@ -208,8 +216,11 @@ function ActiveRoomContent({
 
   const handleVolumeChange = (participantSid: string, volume: number) => {
     const track = audioTracks.find((t) => t.participant.sid === participantSid);
-    if (track && track.publication.track) {
-      (track.publication.track as any).setVolume(volume);
+    if (track && track.publication && track.publication.track) {
+      // LiveKit RemoteTrack üzerinde doğrudan setVolume metodu bulunur
+      if (typeof (track.publication.track as any).setVolume === "function") {
+        (track.publication.track as any).setVolume(volume);
+      }
     }
   };
 

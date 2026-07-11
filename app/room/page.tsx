@@ -1,5 +1,5 @@
 "use client";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { Volume2, Sparkles } from "lucide-react";
 import Navbar from "@/components/Base/Navbar";
@@ -10,12 +10,16 @@ export default function LobbyPage() {
   const [roomName, setRoomName] = useState("");
   const router = useRouter();
 
+  // Oda adı input alanına odaklanabilmek için ref oluşturuyoruz
+  const roomNameInputRef = useRef<HTMLInputElement>(null);
+
   // Tarayıcı hafızasından kayıtlı kullanıcı adını yükle
   useEffect(() => {
     const savedUsername = localStorage.getItem("voice_room_username");
-    if (savedUsername) {
-      setUsername(savedUsername);
-    }
+    const savedRoomName = localStorage.getItem("voice_room_name");
+
+    if (savedUsername) setUsername(savedUsername);
+    if (savedRoomName) setRoomName(savedRoomName);
   }, []);
 
   const handleJoin = () => {
@@ -24,11 +28,28 @@ export default function LobbyPage() {
       return;
     }
 
-    // Kullanıcı adını kaydet
+    // Kullanıcı adını ve oda adını kaydet
     localStorage.setItem("voice_room_username", username.trim());
+    localStorage.setItem("voice_room_name", roomName.trim());
 
     // Dinamik odaya yönlendir
     router.push(`/room/${encodeURIComponent(roomName.trim())}`);
+  };
+
+  // İsim alanında Enter tuşuna basıldığında tetiklenecek fonksiyon
+  const handleUsernameKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === "Enter") {
+      e.preventDefault(); // Varsayılan form submit davranışını engelle
+      roomNameInputRef.current?.focus(); // Oda adı alanına odaklan (Zıpla)
+    }
+  };
+
+  // Oda adı alanında Enter tuşuna basıldığında tetiklenecek fonksiyon
+  const handleRoomNameKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      handleJoin(); // Direkt odaya gir
+    }
   };
 
   return (
@@ -60,6 +81,7 @@ export default function LobbyPage() {
                 placeholder="NICKNAME"
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
+                onKeyDown={handleUsernameKeyDown}
                 className="w-full bg-gray-950 border border-gray-800 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-blue-500 text-sm"
               />
             </div>
@@ -68,6 +90,7 @@ export default function LobbyPage() {
                 Oda Adı (Arkadaşlarınla aynı adı girin)
               </label>
               <input
+                ref={roomNameInputRef}
                 type="text"
                 placeholder="KANAL ADI"
                 value={roomName}
@@ -76,6 +99,7 @@ export default function LobbyPage() {
                     e.target.value.toLowerCase().replace(/[^a-z0-9-_]/g, ""),
                   )
                 }
+                onKeyDown={handleRoomNameKeyDown}
                 className="w-full bg-gray-950 border border-gray-800 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-blue-500 text-sm"
               />
             </div>
