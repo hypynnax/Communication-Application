@@ -15,7 +15,7 @@ export default function Hero() {
         <div className="mt-10 flex justify-center gap-4">
           <a
             className="rounded-xl bg-blue-600 px-6 py-3 text-white cursor-pointer"
-            href="/create-room"
+            href="/room"
           >
             Create Room
           </a>

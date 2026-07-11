@@ -11,7 +11,7 @@ export default function Navbar() {
 
           <a
             className="rounded-xl bg-blue-600 px-5 py-2 text-white transition hover:bg-blue-500 cursor-pointer"
-            href="/create-room"
+            href="/room"
           >
             Create Room
           </a>
