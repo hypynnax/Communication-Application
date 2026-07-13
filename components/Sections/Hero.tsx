@@ -1,6 +1,6 @@
 export default function Hero() {
   return (
-    <section className="h-[calc(100vh-238px)] py-32">
+    <section className="h-[calc(100vh-238px)] flex justify-center items-center">
       <div className="mx-auto max-w-4xl text-center">
         <h1 className="text-4xl md:text-6xl font-bold tracking-tight">
           Private Voice
