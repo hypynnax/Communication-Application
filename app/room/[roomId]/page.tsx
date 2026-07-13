@@ -165,7 +165,6 @@ function ActiveRoomContent({
   const audioTracks = useTracks([Track.Source.Microphone]);
   const prevParticipantsRef = useRef<string[]>([]);
 
-  // Ses Modu: "normal" veya "telsiz" (Push-to-Talk)
   const [mode, setMode] = useState<"normal" | "telsiz">("normal");
   const [isRadioPressing, setIsRadioPressing] = useState(false);
 
@@ -176,15 +175,17 @@ function ActiveRoomContent({
   const radioOffSoundRef = useRef<HTMLAudioElement | null>(null);
 
   const audioCtxRef = useRef<AudioContext | null>(null);
-  const filterNodeRef = useRef<BiquadFilterNode | null>(null);
   const streamSourceRef = useRef<MediaStreamAudioSourceNode | null>(null);
   const destinationRef = useRef<MediaStreamAudioDestinationNode | null>(null);
+
+  // Orijinal ham track'i yedeklemek için ref
+  const originalTrackRef = useRef<any>(null);
 
   useEffect(() => {
     micOnSoundRef.current = new Audio("/sounds/mic-on.mp3");
     micOffSoundRef.current = new Audio("/sounds/mic-off.mp3");
-    radioOnSoundRef.current = new Audio("/sounds/radio-on.mp3"); // Telsiz basma sesi (Bip)
-    radioOffSoundRef.current = new Audio("/sounds/radio-off.mp3"); // Telsiz bırakma sesi (Cızt)
+    radioOnSoundRef.current = new Audio("/sounds/radio-on.mp3");
+    radioOffSoundRef.current = new Audio("/sounds/radio-off.mp3");
 
     [micOnSoundRef, micOffSoundRef, radioOnSoundRef, radioOffSoundRef].forEach(
       (ref) => {
@@ -220,7 +221,7 @@ function ActiveRoomContent({
 
   // --- MİKROFON METOTLARI ---
   const toggleMicrophone = async () => {
-    if (!localParticipant || mode === "telsiz") return; // Telsiz modunda toggle çalışmaz
+    if (!localParticipant || mode === "telsiz") return;
     const shouldEnable = isMuted;
     await localParticipant.setMicrophoneEnabled(shouldEnable);
     const sound = shouldEnable ? micOnSoundRef.current : micOffSoundRef.current;
@@ -250,37 +251,29 @@ function ActiveRoomContent({
     }
     const ctx = audioCtxRef.current;
 
-    // Eski bağlantıları temizle
     if (streamSourceRef.current) streamSourceRef.current.disconnect();
 
-    // 1. Kaynak (Ham Mikrofon Sesi)
     const source = ctx.createMediaStreamSource(originalStream);
     streamSourceRef.current = source;
 
-    // 2. Filtre 1: Highpass (Çok boğuk bas sesleri tamamen keser)
     const highpass = ctx.createBiquadFilter();
     highpass.type = "highpass";
-    highpass.frequency.value = 400; // 400Hz altındaki basları yok et
+    highpass.frequency.value = 400;
 
-    // 3. Filtre 2: Lowpass (Çok tiz ve net sesleri keser)
     const lowpass = ctx.createBiquadFilter();
     lowpass.type = "lowpass";
-    lowpass.frequency.value = 2500; // 2500Hz üstündeki netliği yok et
+    lowpass.frequency.value = 2500;
 
-    // 4. WaveShaper (Telsizdeki o hafif hoparlör patlamasını/bozulmasını yaratır)
     const distortion = ctx.createWaveShaper();
-    distortion.curve = makeDistortionCurve(15); // Değer arttıkça ses daha çok cızırdayıp bozulur
+    distortion.curve = makeDistortionCurve(15);
     distortion.oversample = "4x";
 
-    // 5. Gain Node (Sesi telsiz gibi daraltınca ses seviyesi düşer, bunu biraz patlatarak yükseltiyoruz)
     const gainNode = ctx.createGain();
-    gainNode.gain.value = 1.8; // Sesi 1.8 katına çıkarıp hafifçe patlatıyoruz (Telsiz mantığı)
+    gainNode.gain.value = 1.8;
 
-    // 6. Çıkış Noktası
     const destination = ctx.createMediaStreamDestination();
     destinationRef.current = destination;
 
-    // 🔗 ZİNCİRİ BAĞLA: Mikrofon -> Bası Kes -> Tizi Kes -> Sesi Boz -> Sesi Patlat -> Yayınla
     source.connect(highpass);
     highpass.connect(lowpass);
     lowpass.connect(distortion);
@@ -290,7 +283,7 @@ function ActiveRoomContent({
     return destination.stream;
   };
 
-  // Telsiz Modu için Basma ve Bırakma fonksiyonları
+  // Telsiz Mandalı Basıldığında
   const startRadioTalking = async () => {
     if (!localParticipant || mode !== "telsiz" || isRadioPressing) return;
     setIsRadioPressing(true);
@@ -301,23 +294,24 @@ function ActiveRoomContent({
     }
 
     try {
-      // Mikrofonu önce normal aç
       await localParticipant.setMicrophoneEnabled(true);
 
-      // LiveKit'in o an yayınladığı ham mikrofon track'ini al
       const trackPublication = localParticipant.getTrackPublication(
         Track.Source.Microphone,
       );
       if (trackPublication && trackPublication.track) {
         const localAudioTrack = trackPublication.track as any;
-        const originalStream = localAudioTrack.mediaStream;
 
+        // Orijinal ham track'i daha sonra geri yüklemek üzere ilk kez yedekliyoruz
+        if (!originalTrackRef.current && localAudioTrack.mediaStreamTrack) {
+          originalTrackRef.current = localAudioTrack.mediaStreamTrack;
+        }
+
+        const originalStream = localAudioTrack.mediaStream;
         if (originalStream) {
-          // Ham sesi alıp telsiz filtresinden geçiriyoruz
           const filteredStream = createRadioFilter(originalStream);
           const filteredAudioTrack = filteredStream.getAudioTracks()[0];
 
-          // LiveKit'e "ham sesi değil, bu filtrelenmiş telsiz sesini gönder" diyoruz
           if (localAudioTrack.sender) {
             await localAudioTrack.sender.replaceTrack(filteredAudioTrack);
           }
@@ -328,10 +322,12 @@ function ActiveRoomContent({
     }
   };
 
+  // Telsiz Mandalı Bırakıldığında
   const stopRadioTalking = async () => {
     if (!localParticipant || mode !== "telsiz" || !isRadioPressing) return;
     setIsRadioPressing(false);
 
+    // Önce mikrofonu kapatıyoruz
     await localParticipant.setMicrophoneEnabled(false);
 
     if (radioOffSoundRef.current) {
@@ -339,7 +335,26 @@ function ActiveRoomContent({
       radioOffSoundRef.current.play().catch(() => {});
     }
 
-    // Audio Context'i kapatıp kaynakları serbest bırak (Ping ve şişme yapmaması için)
+    // Filtrelenmiş sesi sıfırlayıp Livekit'in track yapısını temiz bırakıyoruz
+    try {
+      const trackPublication = localParticipant.getTrackPublication(
+        Track.Source.Microphone,
+      );
+      if (
+        trackPublication &&
+        trackPublication.track &&
+        originalTrackRef.current
+      ) {
+        const localAudioTrack = trackPublication.track as any;
+        if (localAudioTrack.sender) {
+          // Orijinal ham mikrofon track'ini yerine geri koyuyoruz
+          await localAudioTrack.sender.replaceTrack(originalTrackRef.current);
+        }
+      }
+    } catch (e) {
+      console.error("Track resetleme hatası:", e);
+    }
+
     if (audioCtxRef.current && audioCtxRef.current.state !== "closed") {
       audioCtxRef.current.close().then(() => {
         audioCtxRef.current = null;
@@ -347,10 +362,9 @@ function ActiveRoomContent({
     }
   };
 
-  // --- KLAVYE DİNLEYİCİLERİ ---
+  // --- KLAVYE DİNLEYİCİLERİ (Desktop için SPACE) ---
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      // Normal Mod Kısa Yolu (Medya tuşu)
       if (
         mode === "normal" &&
         (e.key === "MediaPlayPause" || e.keyCode === 179)
@@ -359,9 +373,8 @@ function ActiveRoomContent({
         toggleMicrophone();
       }
 
-      // Telsiz Modu Kısa Yolu: SPACE Tuşuna basılı tutma
       if (mode === "telsiz" && e.code === "Space") {
-        if (e.repeat) return; // Basılı tutarken sürekli tetiklenmesini engeller
+        if (e.repeat) return;
         e.preventDefault();
         startRadioTalking();
       }
@@ -382,13 +395,42 @@ function ActiveRoomContent({
     };
   }, [localParticipant, isMuted, mode, isRadioPressing]);
 
-  // Mod değiştirildiğinde mikrofonu güvenli moda çek (Kapat)
+  // MOD DEĞİŞTİRME FONKSİYONU (Kilitlenme Çözümü)
   const changeMode = async (newMode: "normal" | "telsiz") => {
-    setMode(newMode);
     setIsRadioPressing(false);
+
     if (localParticipant) {
+      // Mikrofonu tamamen kapat
       await localParticipant.setMicrophoneEnabled(false);
+
+      // Eğer telsizden normal moda geçiliyorsa orijinal sesi mutlaka geri yükle
+      if (newMode === "normal" && originalTrackRef.current) {
+        try {
+          const trackPublication = localParticipant.getTrackPublication(
+            Track.Source.Microphone,
+          );
+          if (trackPublication && trackPublication.track) {
+            const localAudioTrack = trackPublication.track as any;
+            if (localAudioTrack.sender) {
+              await localAudioTrack.sender.replaceTrack(
+                originalTrackRef.current,
+              );
+            }
+          }
+        } catch (err) {
+          console.error("Mod değiştirirken track sıfırlanamadı:", err);
+        }
+        // Temizlik
+        originalTrackRef.current = null;
+      }
     }
+
+    if (audioCtxRef.current && audioCtxRef.current.state !== "closed") {
+      await audioCtxRef.current.close().catch(() => {});
+      audioCtxRef.current = null;
+    }
+
+    setMode(newMode);
   };
 
   const handleVolumeChange = (participantSid: string, volume: number) => {
@@ -404,31 +446,35 @@ function ActiveRoomContent({
   return (
     <div className="flex flex-col h-full justify-between gap-8 w-full">
       {/* Üst Bar */}
-      <div className="flex justify-between items-center bg-gray-900/40 border border-gray-800 px-6 py-3 rounded-2xl backdrop-blur-sm">
-        <span className="text-sm font-medium text-gray-400">
+      <div className="flex flex-wrap justify-between items-center gap-2 bg-gray-900/40 border border-gray-800 px-6 py-3 rounded-2xl backdrop-blur-sm">
+        <span className="w-full md:w-auto text-sm font-medium text-gray-400">
           Sinyal Aktif:{" "}
           <span className="text-emerald-400 font-bold">{roomName}</span>
         </span>
 
         {/* MOD SEÇİCİ */}
-        <div className="flex bg-gray-950 p-1 rounded-xl border border-gray-800 text-xs">
-          <button
-            onClick={() => changeMode("normal")}
-            className={`px-3 py-1.5 rounded-lg font-medium transition-all ${mode === "normal" ? "bg-blue-500 text-white" : "text-gray-400 hover:text-gray-200"}`}
-          >
-            Normal Mod
-          </button>
-          <button
-            onClick={() => changeMode("telsiz")}
-            className={`px-3 py-1.5 rounded-lg font-medium transition-all flex items-center gap-1 ${mode === "telsiz" ? "bg-emerald-500 text-black font-bold" : "text-gray-400 hover:text-gray-200"}`}
-          >
-            <Radio className="w-3 h-3" /> Telsiz (PTT)
-          </button>
+        <div className="w-full md:w-auto flex justify-center items-center">
+          <div className="flex bg-gray-950 p-1 rounded-xl border border-gray-800 text-xs">
+            <button
+              onClick={() => changeMode("normal")}
+              className={`px-3 py-1.5 rounded-lg font-medium transition-all ${mode === "normal" ? "bg-blue-500 text-white" : "text-gray-400 hover:text-gray-200"}`}
+            >
+              Normal Mod
+            </button>
+            <button
+              onClick={() => changeMode("telsiz")}
+              className={`px-3 py-1.5 rounded-lg font-medium transition-all flex items-center gap-1 ${mode === "telsiz" ? "bg-emerald-500 text-black font-bold" : "text-gray-400 hover:text-gray-200"}`}
+            >
+              <Radio className="w-3 h-3" /> Telsiz (PTT)
+            </button>
+          </div>
         </div>
 
-        <span className="text-xs bg-gray-800 text-gray-300 px-3 py-1 rounded-full font-semibold">
-          Katılımcı: {participants.length} / 5
-        </span>
+        <div className="w-full md:w-auto flex justify-end items-center">
+          <span className="text-xs bg-gray-800 text-gray-300 px-3 py-1 rounded-full font-semibold">
+            Katılımcı: {participants.length} / 5
+          </span>
+        </div>
       </div>
 
       {/* Katılımcı Listesi Grid */}
@@ -506,10 +552,10 @@ function ActiveRoomContent({
       {/* Alt Kontrol Paneli */}
       <div className="flex flex-col items-center justify-center py-4 gap-2">
         {mode === "telsiz" && (
-          <p className="text-xs text-gray-400 animate-pulse mb-1">
+          <p className="text-xs text-gray-400 animate-pulse mb-1 text-center px-4">
             {isRadioPressing
               ? "Telsiz Mandalı Basılı: Konuşabilirsiniz..."
-              : "Konuşmak için SPACE (Boşluk) tuşuna basılı tutun"}
+              : "Desktopta SPACE basılı tutun | Mobilde butona BASILI TUTUN"}
           </p>
         )}
 
@@ -531,11 +577,22 @@ function ActiveRoomContent({
               )}
             </button>
           ) : (
+            /* Telsiz Butonu: Hem masaüstü kliklemeleri (MouseDown/Up) 
+              hem de Mobil Dokunmaları (TouchStart/End) tam uyumlu hale getirildi.
+            */
             <button
               onMouseDown={startRadioTalking}
               onMouseUp={stopRadioTalking}
               onMouseLeave={stopRadioTalking}
-              className={`p-4 rounded-full flex items-center justify-center cursor-pointer transition-all duration-200 select-none ${
+              onTouchStart={(e) => {
+                e.preventDefault(); // Sayfa kaymasını engeller
+                startRadioTalking();
+              }}
+              onTouchEnd={(e) => {
+                e.preventDefault();
+                stopRadioTalking();
+              }}
+              className={`p-4 rounded-full flex items-center justify-center cursor-pointer transition-all duration-200 select-none touch-none ${
                 isRadioPressing
                   ? "bg-emerald-500 text-black scale-95"
                   : "bg-gray-800 text-emerald-400 active:scale-95"
