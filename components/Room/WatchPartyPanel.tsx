@@ -10,6 +10,7 @@ import {
   YT_PLAYER_STATE,
   type YTPlayer,
 } from "@/lib/youtube";
+import { requestMediaSessionReclaim } from "@/lib/mediaSessionBus";
 
 type VideoSource =
   | { kind: "file"; url: string }
@@ -218,6 +219,11 @@ export default function WatchPartyPanel({
           onStateChange: (e) => {
             if (lastYtStateRef.current === e.data) return;
             lastYtStateRef.current = e.data;
+
+            if (e.data !== YT_PLAYER_STATE.PLAYING) {
+              requestMediaSessionReclaim();
+            }
+
             if (!shouldBroadcast()) return;
             if (e.data === YT_PLAYER_STATE.PLAYING) {
               send({ type: "play", time: e.target.getCurrentTime() });
@@ -234,6 +240,7 @@ export default function WatchPartyPanel({
       playerRef.current?.destroy();
       playerRef.current = null;
       setYoutubeReady(false);
+      requestMediaSessionReclaim();
     };
   }, [source?.kind === "youtube" ? source.id : null]);
 
@@ -264,6 +271,7 @@ export default function WatchPartyPanel({
   const handleClear = () => {
     setSource(null);
     send({ type: "clear" });
+    requestMediaSessionReclaim();
   };
 
   if (!open) return null;
@@ -274,108 +282,118 @@ export default function WatchPartyPanel({
       onClick={onClose}
     >
       <div
-        className="w-full max-w-2xl max-h-[85vh] overflow-y-auto bg-gray-950 border border-gray-800 rounded-3xl shadow-2xl animate-in fade-in zoom-in-95 duration-200"
+        className="w-full max-w-2xl max-h-[85vh] flex flex-col bg-gray-950 border border-gray-800 rounded-3xl shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-200"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between px-6 py-4 border-b border-gray-800">
-          <span className="text-lg font-bold text-white flex items-center gap-2">
-            <Clapperboard className="w-5 h-5 text-blue-400" /> Birlikte İzle
-          </span>
-          <button
-            onClick={onClose}
-            className="p-2 rounded-full hover:bg-gray-800 text-gray-400 hover:text-white cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
+        <div className="overflow-y-auto">
+          <div className="flex items-center justify-between px-6 py-4 border-b border-gray-800">
+            <span className="text-lg font-bold text-white flex items-center gap-2">
+              <Clapperboard className="w-5 h-5 text-blue-400" /> Birlikte İzle
+            </span>
+            <button
+              onClick={onClose}
+              className="p-2 rounded-full hover:bg-gray-800 text-gray-400 hover:text-white cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
 
-        <div className="p-6 space-y-4">
-          {!source ? (
-            <div className="space-y-3">
-              <p className="text-sm text-gray-400">
-                Bir YouTube linki ya da doğrudan bir video dosyası bağlantısı
-                (.mp4, .webm vb.) yapıştır. Video her katılımcının kendi
-                tarayıcısından oynatılır - ses kalitesini etkilemez.
-              </p>
-              <div className="flex gap-2">
-                <div className="flex-1 flex items-center gap-2 bg-gray-900 border border-gray-800 rounded-xl px-3 focus-within:border-blue-500 transition-colors">
-                  <Link2 className="w-4 h-4 text-gray-500 shrink-0" />
-                  <input
-                    autoFocus
-                    value={urlInput}
-                    onChange={(e) => setUrlInput(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") handleLoad();
-                    }}
-                    placeholder="https://youtube.com/watch?v=... veya .../video.mp4"
-                    className="flex-1 bg-transparent py-3 text-sm text-white focus:outline-none"
-                  />
+          <div className="p-6 space-y-4">
+            {!source ? (
+              <div className="space-y-3">
+                <p className="text-sm text-gray-400">
+                  Bir YouTube linki ya da doğrudan bir video dosyası bağlantısı
+                  (.mp4, .webm vb.) yapıştır. Video her katılımcının kendi
+                  tarayıcısından oynatılır - ses kalitesini etkilemez.
+                </p>
+                <div className="flex gap-2">
+                  <div className="flex-1 flex items-center gap-2 bg-gray-900 border border-gray-800 rounded-xl px-3 focus-within:border-blue-500 transition-colors">
+                    <Link2 className="w-4 h-4 text-gray-500 shrink-0" />
+                    <input
+                      autoFocus
+                      value={urlInput}
+                      onChange={(e) => setUrlInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") handleLoad();
+                      }}
+                      placeholder="https://youtube.com/watch?v=... veya .../video.mp4"
+                      className="flex-1 bg-transparent py-3 text-sm text-white focus:outline-none"
+                    />
+                  </div>
+                  <button
+                    onClick={handleLoad}
+                    disabled={!urlInput.trim()}
+                    className="px-5 py-3 rounded-xl bg-blue-500 hover:bg-blue-600 disabled:opacity-40 disabled:cursor-not-allowed text-white text-sm font-medium cursor-pointer shrink-0 transition-colors"
+                  >
+                    Yükle
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                <div className="w-full aspect-video rounded-2xl overflow-hidden bg-black ring-1 ring-white/10 shadow-xl">
+                  {source.kind === "youtube" ? (
+                    <div ref={youtubeContainerRef} className="w-full h-full">
+                      {!youtubeReady && (
+                        <div className="w-full h-full flex items-center justify-center text-gray-600 text-sm">
+                          Yükleniyor...
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <video
+                      ref={videoRef}
+                      src={source.url}
+                      controls
+                      className="w-full h-full"
+                      onPlay={() =>
+                        shouldBroadcast() &&
+                        videoRef.current &&
+                        send({
+                          type: "play",
+                          time: videoRef.current.currentTime,
+                        })
+                      }
+                      onPause={() => {
+                        requestMediaSessionReclaim();
+                        if (shouldBroadcast() && videoRef.current) {
+                          send({
+                            type: "pause",
+                            time: videoRef.current.currentTime,
+                          });
+                        }
+                      }}
+                      onEnded={requestMediaSessionReclaim}
+                      onSeeked={() =>
+                        shouldBroadcast() &&
+                        videoRef.current &&
+                        send({
+                          type: "seek",
+                          time: videoRef.current.currentTime,
+                        })
+                      }
+                      onLoadedMetadata={() => {
+                        const pending = pendingSyncRef.current;
+                        if (!pending || !videoRef.current) return;
+                        pendingSyncRef.current = null;
+                        applyRemote(() => {
+                          videoRef.current!.currentTime = pending.time;
+                          if (pending.playing)
+                            videoRef.current!.play().catch(() => {});
+                        });
+                      }}
+                    />
+                  )}
                 </div>
                 <button
-                  onClick={handleLoad}
-                  disabled={!urlInput.trim()}
-                  className="px-5 py-3 rounded-xl bg-blue-500 hover:bg-blue-600 disabled:opacity-40 disabled:cursor-not-allowed text-white text-sm font-medium cursor-pointer shrink-0 transition-colors"
+                  onClick={handleClear}
+                  className="text-xs text-gray-500 hover:text-red-400 cursor-pointer transition-colors"
                 >
-                  Yükle
+                  Videoyu kapat
                 </button>
               </div>
-            </div>
-          ) : (
-            <div className="space-y-3">
-              <div className="w-full aspect-video rounded-2xl overflow-hidden bg-black ring-1 ring-white/10 shadow-xl">
-                {source.kind === "youtube" ? (
-                  <div ref={youtubeContainerRef} className="w-full h-full">
-                    {!youtubeReady && (
-                      <div className="w-full h-full flex items-center justify-center text-gray-600 text-sm">
-                        Yükleniyor...
-                      </div>
-                    )}
-                  </div>
-                ) : (
-                  <video
-                    ref={videoRef}
-                    src={source.url}
-                    controls
-                    className="w-full h-full"
-                    onPlay={() =>
-                      shouldBroadcast() &&
-                      videoRef.current &&
-                      send({ type: "play", time: videoRef.current.currentTime })
-                    }
-                    onPause={() =>
-                      shouldBroadcast() &&
-                      videoRef.current &&
-                      send({
-                        type: "pause",
-                        time: videoRef.current.currentTime,
-                      })
-                    }
-                    onSeeked={() =>
-                      shouldBroadcast() &&
-                      videoRef.current &&
-                      send({ type: "seek", time: videoRef.current.currentTime })
-                    }
-                    onLoadedMetadata={() => {
-                      const pending = pendingSyncRef.current;
-                      if (!pending || !videoRef.current) return;
-                      pendingSyncRef.current = null;
-                      applyRemote(() => {
-                        videoRef.current!.currentTime = pending.time;
-                        if (pending.playing)
-                          videoRef.current!.play().catch(() => {});
-                      });
-                    }}
-                  />
-                )}
-              </div>
-              <button
-                onClick={handleClear}
-                className="text-xs text-gray-500 hover:text-red-400 cursor-pointer transition-colors"
-              >
-                Videoyu kapat
-              </button>
-            </div>
-          )}
+            )}
+          </div>
         </div>
       </div>
     </div>

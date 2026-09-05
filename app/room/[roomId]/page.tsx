@@ -23,16 +23,11 @@ import {
   Radio,
   AlertTriangle,
   ArrowLeft,
-  Settings,
   Link as LinkIcon,
   WifiOff,
   Lock,
   MessageSquare,
-  Camera,
-  CameraOff,
   ScreenShare,
-  ScreenShareOff,
-  Clapperboard,
 } from "lucide-react";
 import Navbar from "@/components/Base/Navbar";
 import SettingsPanel from "@/components/Room/SettingsPanel";
@@ -40,7 +35,10 @@ import ConnectionQualityBadge from "@/components/Room/ConnectionQualityBadge";
 import ChatPanel from "@/components/Room/ChatPanel";
 import WatchPartyPanel from "@/components/Room/WatchPartyPanel";
 import ModeSwitch from "@/components/Room/ModeSwitch";
+import ParticipantVolumeMenu from "@/components/Room/ParticipantVolumeMenu";
+import RoomOptionsMenu from "@/components/Room/RoomOptionsMenu";
 import { useToast } from "@/components/Room/ToastProvider";
+import { MEDIA_SESSION_RECLAIM_EVENT } from "@/lib/mediaSessionBus";
 import {
   getAudioCaptureOptions,
   getCameraCaptureOptions,
@@ -451,34 +449,49 @@ function ActiveRoomContent({
       (window as unknown as { webkitAudioContext: typeof AudioContext })
         .webkitAudioContext;
     const ctx = new AudioCtx();
-    const source = ctx.createConstantSource();
-    source.offset.value = 0;
+
+    const oscillator = ctx.createOscillator();
+    oscillator.type = "sine";
+    oscillator.frequency.value = 18500;
+    const gainNode = ctx.createGain();
+    gainNode.gain.value = 0.002;
+    oscillator.connect(gainNode);
     const destination = ctx.createMediaStreamDestination();
-    source.connect(destination);
-    source.start();
+    gainNode.connect(destination);
+    oscillator.start();
 
     const silentAudio = new Audio();
     silentAudio.srcObject = destination.stream;
-    silentAudio.volume = 0;
+    silentAudio.volume = 1;
     silentAudio.play().catch(() => {});
-
-    navigator.mediaSession.metadata = new MediaMetadata({
-      title: "Relay çalışıyor",
-      artist: "Medya tuşu mikrofonu aç/kapatır",
-    });
-    navigator.mediaSession.playbackState = "playing";
 
     const toggle = () => {
       toggleMicrophoneRef.current();
     };
     const actions: MediaSessionAction[] = ["play", "pause", "stop"];
-    actions.forEach((action) => {
-      try {
-        navigator.mediaSession.setActionHandler(action, toggle);
-      } catch {}
-    });
+
+    const claimMediaSession = () => {
+      silentAudio.play().catch(() => {});
+      navigator.mediaSession.metadata = new MediaMetadata({
+        title: "Relay çalışıyor",
+        artist: "Medya tuşu mikrofonu aç/kapatır",
+      });
+      navigator.mediaSession.playbackState = "playing";
+      actions.forEach((action) => {
+        try {
+          navigator.mediaSession.setActionHandler(action, toggle);
+        } catch {}
+      });
+    };
+
+    claimMediaSession();
+    window.addEventListener(MEDIA_SESSION_RECLAIM_EVENT, claimMediaSession);
 
     return () => {
+      window.removeEventListener(
+        MEDIA_SESSION_RECLAIM_EVENT,
+        claimMediaSession,
+      );
       actions.forEach((action) => {
         try {
           navigator.mediaSession.setActionHandler(action, null);
@@ -487,7 +500,7 @@ function ActiveRoomContent({
       navigator.mediaSession.playbackState = "none";
       silentAudio.pause();
       silentAudio.srcObject = null;
-      source.stop();
+      oscillator.stop();
       ctx.close().catch(() => {});
     };
   }, [mediaKeyVersion]);
@@ -813,65 +826,30 @@ function ActiveRoomContent({
           <span className="text-xs bg-gray-800 text-gray-300 px-3 py-1 rounded-full font-semibold">
             Katılımcı: {participants.length} / {MAX_PARTICIPANTS}
           </span>
-          <div className="w-full md:w-auto flex justify-between items-center gap-2">
-            <button
-              onClick={() => setWatchPartyOpen((v) => !v)}
-              title="Birlikte İzle"
-              className={`p-2 rounded-full cursor-pointer ${watchPartyOpen ? "bg-blue-500 text-white" : "bg-gray-800 hover:bg-gray-700 text-gray-300 hover:text-white"}`}
-            >
-              <Clapperboard className="w-3.5 h-3.5" />
-            </button>
-            <button
-              onClick={toggleCamera}
-              title={
-                isCameraEnabled
-                  ? "Kamerayı Kapat"
-                  : "Kamerayı Aç (bant genişliği kullanır)"
-              }
-              className={`p-2 rounded-full cursor-pointer ${isCameraEnabled ? "bg-blue-500 text-white" : "bg-gray-800 hover:bg-gray-700 text-gray-300 hover:text-white"}`}
-            >
-              {isCameraEnabled ? (
-                <Camera className="w-3.5 h-3.5" />
-              ) : (
-                <CameraOff className="w-3.5 h-3.5" />
-              )}
-            </button>
-            <button
-              onClick={toggleScreenShare}
-              title={
-                isScreenShareEnabled
-                  ? "Paylaşımı Durdur"
-                  : "Ekranı Paylaş (bant genişliği kullanır)"
-              }
-              className={`p-2 rounded-full cursor-pointer ${isScreenShareEnabled ? "bg-blue-500 text-white" : "bg-gray-800 hover:bg-gray-700 text-gray-300 hover:text-white"}`}
-            >
-              {isScreenShareEnabled ? (
-                <ScreenShare className="w-3.5 h-3.5" />
-              ) : (
-                <ScreenShareOff className="w-3.5 h-3.5" />
-              )}
-            </button>
-            <button
-              onClick={() => setSettingsOpen(true)}
-              title="Ayarlar"
-              className="p-2 rounded-full bg-gray-800 hover:bg-gray-700 text-gray-300 hover:text-white cursor-pointer"
-            >
-              <Settings className="w-3.5 h-3.5" />
-            </button>
-          </div>
+          <RoomOptionsMenu
+            watchPartyOpen={watchPartyOpen}
+            onToggleWatchParty={() => setWatchPartyOpen((v) => !v)}
+            isCameraEnabled={isCameraEnabled}
+            onToggleCamera={toggleCamera}
+            isScreenShareEnabled={isScreenShareEnabled}
+            onToggleScreenShare={toggleScreenShare}
+            onOpenSettings={() => setSettingsOpen(true)}
+          />
         </div>
       </div>
 
-      <button
-        onClick={toggleChat}
-        title="Sohbet"
-        className={`absolute right-3 bottom-3 p-2 rounded-full cursor-pointer ${chatOpen ? "bg-blue-500 text-white" : "bg-green-500 hover:bg-green-600 text-green-300 text-white"}`}
-      >
-        <MessageSquare className="w-5 h-5" />
-        {hasUnreadChat && !chatOpen && (
-          <span className="absolute -top-0.5 -right-0.5 w-2 h-2 bg-red-500 rounded-full" />
-        )}
-      </button>
+      {!chatOpen && (
+        <button
+          onClick={toggleChat}
+          title="Sohbet"
+          className="fixed bottom-4 right-4 z-[86] p-3.5 rounded-full bg-gray-800 hover:bg-gray-700 text-gray-200 hover:text-white shadow-2xl border border-gray-700 cursor-pointer transition-colors"
+        >
+          <MessageSquare className="w-5 h-5" />
+          {hasUnreadChat && (
+            <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 bg-red-500 rounded-full ring-2 ring-gray-900" />
+          )}
+        </button>
+      )}
 
       {/* Ekran Paylaşımı (varsa büyük görünüm) */}
       {(() => {
@@ -958,31 +936,18 @@ function ActiveRoomContent({
                       (Sen)
                     </span>
                   )}
+                  {!p.isLocal && (
+                    <ParticipantVolumeMenu
+                      initialVolume={getParticipantVolume(p.identity)}
+                      onVolumeChange={(volume) =>
+                        handleVolumeChange(p.sid, p.identity, volume)
+                      }
+                    />
+                  )}
                 </span>
                 <div className="mb-3">
                   <ConnectionQualityBadge participant={p} />
                 </div>
-
-                {!p.isLocal && (
-                  <div className="w-full flex items-center gap-2 px-4 py-1.5 bg-gray-950/60 rounded-xl border border-gray-800/80 z-10">
-                    <Volume2 className="w-3.5 h-3.5 text-gray-400 shrink-0" />
-                    <input
-                      type="range"
-                      min="0"
-                      max="1"
-                      step="0.1"
-                      defaultValue={getParticipantVolume(p.identity)}
-                      onChange={(e) =>
-                        handleVolumeChange(
-                          p.sid,
-                          p.identity,
-                          parseFloat(e.target.value),
-                        )
-                      }
-                      className="w-full h-1 bg-gray-800 rounded-lg appearance-none cursor-pointer accent-blue-500"
-                    />
-                  </div>
-                )}
 
                 <div className="absolute top-4 right-4">
                   {micEnabled ? (
