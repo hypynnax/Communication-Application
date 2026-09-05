@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import "@/styles/globals.css";
+import { ToastProvider } from "@/components/Room/ToastProvider";
 
 export const metadata: Metadata = {
   title: "Relay",
@@ -22,7 +23,7 @@ export default function RootLayout({
         selection:text-white
       "
       >
-        {children}
+        <ToastProvider>{children}</ToastProvider>
       </body>
     </html>
   );
