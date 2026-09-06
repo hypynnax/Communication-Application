@@ -5,6 +5,9 @@ export interface YTPlayer {
   getCurrentTime(): number;
   getPlayerState(): number;
   setPlaybackQuality(suggestedQuality: string): void;
+  unMute(): void;
+  isMuted(): boolean;
+  setVolume(volume: number): void;
   destroy(): void;
 }
 

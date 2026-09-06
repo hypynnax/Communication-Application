@@ -2,7 +2,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useDataChannel, useLocalParticipant } from "@livekit/components-react";
 import type { DataPublishOptions } from "livekit-client";
-import { Clapperboard, Gauge, Link2, X } from "lucide-react";
+import {
+  Clapperboard,
+  Gauge,
+  Link2,
+  Maximize2,
+  Minimize2,
+  X,
+} from "lucide-react";
 import { useToast } from "@/components/Room/ToastProvider";
 import {
   extractYouTubeId,
@@ -67,12 +74,24 @@ export default function WatchPartyPanel({
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const youtubeContainerRef = useRef<HTMLDivElement>(null);
+  const videoBoxRef = useRef<HTMLDivElement>(null);
+  const [isFullscreen, setIsFullscreen] = useState(false);
   const playerRef = useRef<YTPlayer | null>(null);
   const suppressUntilRef = useRef(0);
   const hasRequestedSyncRef = useRef(false);
   const pendingSyncRef = useRef<{ time: number; playing: boolean } | null>(
     null,
   );
+  const localResumeRef = useRef<{
+    id: string;
+    time: number;
+    playing: boolean;
+  } | null>(null);
+  const localFileResumeRef = useRef<{
+    url: string;
+    time: number;
+    playing: boolean;
+  } | null>(null);
   const lastYtStateRef = useRef<number | null>(null);
   const sourceRef = useRef<VideoSource | null>(null);
   const highQualityRef = useRef(false);
@@ -242,8 +261,9 @@ export default function WatchPartyPanel({
   }, [open, source, send]);
 
   useEffect(() => {
-    if (source?.kind !== "youtube") return;
+    if (!open || source?.kind !== "youtube") return;
     let cancelled = false;
+    setYoutubeReady(false);
 
     loadYouTubeIframeApi().then(() => {
       if (cancelled || !youtubeContainerRef.current) return;
@@ -258,12 +278,23 @@ export default function WatchPartyPanel({
                 playerRef.current?.setPlaybackQuality("hd1080");
               } catch {}
             }
+
+            try {
+              playerRef.current?.unMute();
+              playerRef.current?.setVolume(100);
+            } catch {}
             const pending = pendingSyncRef.current;
+            const resume = localResumeRef.current;
             if (pending) {
               pendingSyncRef.current = null;
               applyRemote(() => {
                 playerRef.current?.seekTo(pending.time, true);
                 if (pending.playing) playerRef.current?.playVideo();
+              });
+            } else if (resume?.id === source.id) {
+              localResumeRef.current = null;
+              applyRemote(() => {
+                playerRef.current?.seekTo(resume.time, true);
               });
             }
           },
@@ -288,12 +319,22 @@ export default function WatchPartyPanel({
 
     return () => {
       cancelled = true;
+      try {
+        if (playerRef.current) {
+          localResumeRef.current = {
+            id: source.id,
+            time: playerRef.current.getCurrentTime() ?? 0,
+            playing:
+              playerRef.current.getPlayerState() === YT_PLAYER_STATE.PLAYING,
+          };
+        }
+      } catch {}
       playerRef.current?.destroy();
       playerRef.current = null;
       setYoutubeReady(false);
       requestMediaSessionReclaim();
     };
-  }, [source?.kind === "youtube" ? source.id : null]);
+  }, [source?.kind === "youtube" ? source.id : null, open]);
 
   useEffect(() => {
     if (!source || source.kind === "iframe") return;
@@ -355,6 +396,23 @@ export default function WatchPartyPanel({
     );
   };
 
+  useEffect(() => {
+    const onFullscreenChange = () => {
+      setIsFullscreen(document.fullscreenElement === videoBoxRef.current);
+    };
+    document.addEventListener("fullscreenchange", onFullscreenChange);
+    return () =>
+      document.removeEventListener("fullscreenchange", onFullscreenChange);
+  }, []);
+
+  const handleFullscreen = () => {
+    if (document.fullscreenElement) {
+      document.exitFullscreen().catch(() => {});
+    } else {
+      videoBoxRef.current?.requestFullscreen?.().catch(() => {});
+    }
+  };
+
   if (!open) return null;
 
   return (
@@ -363,11 +421,13 @@ export default function WatchPartyPanel({
       onClick={onClose}
     >
       <div
-        className="w-full max-w-2xl max-h-[85vh] flex flex-col bg-gray-950 border border-gray-800 rounded-3xl shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-200"
+        className={`w-full flex flex-col bg-gray-950 border border-gray-800 rounded-3xl shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-200 ${
+          source ? "max-w-[96vw] h-full" : "max-w-2xl max-h-[85vh]"
+        }`}
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="overflow-y-auto">
-          <div className="flex items-center justify-between px-6 py-4 border-b border-gray-800">
+        <div className="flex-1 flex flex-col min-h-0">
+          <div className="flex items-center justify-between px-6 py-4 border-b border-gray-800 shrink-0">
             <span className="text-lg font-bold text-white flex items-center gap-2">
               <Clapperboard className="w-5 h-5 text-blue-400" /> Birlikte İzle
             </span>
@@ -393,7 +453,9 @@ export default function WatchPartyPanel({
             </div>
           </div>
 
-          <div className="p-6 space-y-4">
+          <div
+            className={`flex-1 min-h-0 flex flex-col ${source ? "p-4 gap-3" : "p-6 space-y-4 overflow-y-auto"}`}
+          >
             {!source ? (
               <div className="space-y-3">
                 <p className="text-sm text-gray-400">
@@ -428,8 +490,22 @@ export default function WatchPartyPanel({
                 </div>
               </div>
             ) : (
-              <div className="space-y-3">
-                <div className="w-full aspect-video rounded-2xl overflow-hidden bg-black ring-1 ring-white/10 shadow-xl">
+              <div className="flex-1 min-h-0 flex flex-col gap-3">
+                <div
+                  ref={videoBoxRef}
+                  className="relative flex-1 min-h-0 w-full rounded-2xl overflow-hidden bg-black ring-1 ring-white/10 shadow-xl"
+                >
+                  <button
+                    onClick={handleFullscreen}
+                    title={isFullscreen ? "Tam Ekrandan Çık" : "Tam Ekran"}
+                    className="absolute top-3 right-3 z-10 p-2 rounded-full bg-black/50 hover:bg-black/70 text-white cursor-pointer"
+                  >
+                    {isFullscreen ? (
+                      <Minimize2 className="w-4 h-4" />
+                    ) : (
+                      <Maximize2 className="w-4 h-4" />
+                    )}
+                  </button>
                   {source.kind === "youtube" ? (
                     <div ref={youtubeContainerRef} className="w-full h-full">
                       {!youtubeReady && (
@@ -450,23 +526,42 @@ export default function WatchPartyPanel({
                       ref={videoRef}
                       src={source.url}
                       controls
+                      muted={false}
                       className="w-full h-full"
-                      onPlay={() =>
-                        shouldBroadcast() &&
-                        videoRef.current &&
-                        send({
-                          type: "play",
-                          time: videoRef.current.currentTime,
-                        })
-                      }
+                      onPlay={() => {
+                        localFileResumeRef.current = {
+                          url: source.url,
+                          time: videoRef.current?.currentTime ?? 0,
+                          playing: true,
+                        };
+                        if (shouldBroadcast() && videoRef.current) {
+                          send({
+                            type: "play",
+                            time: videoRef.current.currentTime,
+                          });
+                        }
+                      }}
                       onPause={() => {
                         requestMediaSessionReclaim();
+                        localFileResumeRef.current = {
+                          url: source.url,
+                          time: videoRef.current?.currentTime ?? 0,
+                          playing: false,
+                        };
                         if (shouldBroadcast() && videoRef.current) {
                           send({
                             type: "pause",
                             time: videoRef.current.currentTime,
                           });
                         }
+                      }}
+                      onTimeUpdate={() => {
+                        if (!videoRef.current) return;
+                        localFileResumeRef.current = {
+                          url: source.url,
+                          time: videoRef.current.currentTime,
+                          playing: !videoRef.current.paused,
+                        };
                       }}
                       onEnded={requestMediaSessionReclaim}
                       onSeeked={() =>
@@ -478,14 +573,22 @@ export default function WatchPartyPanel({
                         })
                       }
                       onLoadedMetadata={() => {
+                        if (!videoRef.current) return;
+
                         const pending = pendingSyncRef.current;
-                        if (!pending || !videoRef.current) return;
-                        pendingSyncRef.current = null;
-                        applyRemote(() => {
-                          videoRef.current!.currentTime = pending.time;
-                          if (pending.playing)
-                            videoRef.current!.play().catch(() => {});
-                        });
+                        const resume = localFileResumeRef.current;
+                        if (pending) {
+                          pendingSyncRef.current = null;
+                          applyRemote(() => {
+                            videoRef.current!.currentTime = pending.time;
+                            if (pending.playing)
+                              videoRef.current!.play().catch(() => {});
+                          });
+                        } else if (resume?.url === source.url) {
+                          applyRemote(() => {
+                            videoRef.current!.currentTime = resume.time;
+                          });
+                        }
                       }}
                     />
                   )}

@@ -25,6 +25,7 @@ const KEYS = {
   mediaKeyToggle: "relay_media_key_toggle",
   watchPartyHighQuality: "relay_watch_party_high_quality",
   screenShareHighQuality: "relay_screen_share_high_quality",
+  cameraHighQuality: "relay_camera_high_quality",
 } as const;
 
 const isBrowser = () => typeof window !== "undefined";
@@ -137,8 +138,8 @@ export function setBandwidthMode(mode: BandwidthMode) {
 
 export const DEFAULT_AUDIO_PROCESSING: AudioProcessingSettings = {
   echoCancellation: true,
-  noiseSuppression: true,
-  autoGainControl: true,
+  noiseSuppression: false,
+  autoGainControl: false,
 };
 
 export function getAudioProcessing(): AudioProcessingSettings {
@@ -247,4 +248,12 @@ export function getScreenShareHighQuality(): boolean {
 
 export function setScreenShareHighQuality(enabled: boolean) {
   writeRaw(KEYS.screenShareHighQuality, String(enabled));
+}
+
+export function getCameraHighQuality(): boolean {
+  return readRaw(KEYS.cameraHighQuality) === "true";
+}
+
+export function setCameraHighQuality(enabled: boolean) {
+  writeRaw(KEYS.cameraHighQuality, String(enabled));
 }

@@ -10,6 +10,7 @@ import {
   Bell,
   Gamepad2,
   ScreenShare,
+  Camera,
 } from "lucide-react";
 import MicLevelMeter from "@/components/Room/MicLevelMeter";
 import DeviceSelect from "@/components/Room/DeviceSelect";
@@ -18,6 +19,7 @@ import {
   DEFAULT_PTT_KEY,
   getAudioProcessing,
   getBandwidthMode,
+  getCameraHighQuality,
   getInputDeviceId,
   getMediaKeyToggleEnabled,
   getOutputDeviceId,
@@ -26,6 +28,7 @@ import {
   getSoundEffectsEnabled,
   setAudioProcessing,
   setBandwidthMode,
+  setCameraHighQuality,
   setInputDeviceId,
   setMediaKeyToggleEnabled,
   setOutputDeviceId,
@@ -57,6 +60,8 @@ interface SettingsPanelProps {
   open: boolean;
   onClose: () => void;
   onApplyLive?: () => void;
+  onApplyScreenShareLive?: () => void;
+  onApplyCameraLive?: () => void;
   switchOutputDevice?: (deviceId: string) => Promise<void> | void;
   onMediaKeyToggleChange?: () => void;
 }
@@ -65,6 +70,8 @@ export default function SettingsPanel({
   open,
   onClose,
   onApplyLive,
+  onApplyScreenShareLive,
+  onApplyCameraLive,
   switchOutputDevice,
   onMediaKeyToggleChange,
 }: SettingsPanelProps) {
@@ -90,6 +97,7 @@ export default function SettingsPanel({
   const [mediaKeyToggle, setMediaKeyToggleState] = useState(true);
   const [screenShareHighQuality, setScreenShareHighQualityState] =
     useState(false);
+  const [cameraHighQuality, setCameraHighQualityState] = useState(false);
   const testAudioRef = useRef<HTMLAudioElement | null>(null);
   const isTestingSoundRef = useRef(false);
   const supportsSinkId =
@@ -106,6 +114,7 @@ export default function SettingsPanel({
     setSoundEffectsState(getSoundEffectsEnabled());
     setMediaKeyToggleState(getMediaKeyToggleEnabled());
     setScreenShareHighQualityState(getScreenShareHighQuality());
+    setCameraHighQualityState(getCameraHighQuality());
 
     let cancelled = false;
 
@@ -301,6 +310,14 @@ export default function SettingsPanel({
     const next = !screenShareHighQuality;
     setScreenShareHighQualityState(next);
     setScreenShareHighQuality(next);
+    onApplyScreenShareLive?.();
+  };
+
+  const handleCameraQualityToggle = () => {
+    const next = !cameraHighQuality;
+    setCameraHighQualityState(next);
+    setCameraHighQuality(next);
+    onApplyCameraLive?.();
   };
 
   return (
@@ -462,6 +479,30 @@ export default function SettingsPanel({
             </label>
           </section>
 
+          {/* Kamera kalitesi */}
+          <section className="space-y-3">
+            <h3 className="flex items-center gap-2 text-sm font-semibold text-gray-300">
+              <Camera className="w-4 h-4" /> Kamera
+            </h3>
+            <label className="flex items-center justify-between bg-gray-900/60 border border-gray-800 rounded-xl px-4 py-3 cursor-pointer">
+              <div className="pr-4">
+                <span className="text-sm text-gray-200 block">
+                  Yüksek kalite (720p / 60 fps)
+                </span>
+                <span className="text-xs text-gray-500">
+                  Hem daha net hem daha akıcı görüntü, daha fazla veri kullanır.
+                  Oyun oynarken kapalı tutman önerilir.
+                </span>
+              </div>
+              <input
+                type="checkbox"
+                checked={cameraHighQuality}
+                onChange={handleCameraQualityToggle}
+                className="w-4 h-4 accent-blue-500 cursor-pointer shrink-0"
+              />
+            </label>
+          </section>
+
           {/* Ekran paylaşımı kalitesi */}
           <section className="space-y-3">
             <h3 className="flex items-center gap-2 text-sm font-semibold text-gray-300">
@@ -470,11 +511,11 @@ export default function SettingsPanel({
             <label className="flex items-center justify-between bg-gray-900/60 border border-gray-800 rounded-xl px-4 py-3 cursor-pointer">
               <div className="pr-4">
                 <span className="text-sm text-gray-200 block">
-                  Yüksek kalite (1080p / 30 fps)
+                  Yüksek kalite (1080p / 60 fps)
                 </span>
                 <span className="text-xs text-gray-500">
-                  Daha net ve akıcı görüntü, daha fazla veri kullanır. Oyun
-                  oynarken kapalı tutman önerilir.
+                  Hem daha net hem daha akıcı görüntü, daha fazla veri kullanır.
+                  Oyun oynarken kapalı tutman önerilir.
                 </span>
               </div>
               <input

@@ -238,6 +238,8 @@ export default function RoomPage({ params }: RoomPageProps) {
           audio={getAudioCaptureOptions()}
           options={{
             publishDefaults: getPublishOptions(),
+            adaptiveStream: true,
+            dynacast: true,
           }}
           token={token || ""}
           serverUrl={LIVEKIT_SERVER_URL}
@@ -315,6 +317,27 @@ function ActiveRoomContent({
     null,
   );
   const [mediaKeyVersion, setMediaKeyVersion] = useState(0);
+  const screenShareBoxRef = useRef<HTMLDivElement>(null);
+  const [isScreenShareFullscreen, setIsScreenShareFullscreen] = useState(false);
+
+  useEffect(() => {
+    const onFullscreenChange = () => {
+      setIsScreenShareFullscreen(
+        document.fullscreenElement === screenShareBoxRef.current,
+      );
+    };
+    document.addEventListener("fullscreenchange", onFullscreenChange);
+    return () =>
+      document.removeEventListener("fullscreenchange", onFullscreenChange);
+  }, []);
+
+  const handleScreenShareFullscreen = () => {
+    if (document.fullscreenElement) {
+      document.exitFullscreen().catch(() => {});
+    } else {
+      screenShareBoxRef.current?.requestFullscreen?.().catch(() => {});
+    }
+  };
 
   useEffect(() => {
     if (!expandedCameraSid) return;
@@ -539,6 +562,52 @@ function ActiveRoomContent({
       console.error("Ayarlar uygulanamadı");
     }
   }, [localParticipant, mode]);
+
+  const applyScreenShareSettingsLive = useCallback(async () => {
+    if (!localParticipant || !localParticipant.isScreenShareEnabled) return;
+    try {
+      const pub = localParticipant.getTrackPublication(
+        Track.Source.ScreenShare,
+      );
+      const track = pub?.track;
+      if (!track) return;
+      const capture = getScreenShareCaptureOptions();
+      try {
+        await track.mediaStreamTrack.applyConstraints({
+          width: capture.resolution?.width,
+          height: capture.resolution?.height,
+          frameRate: capture.resolution?.frameRate,
+        });
+      } catch {}
+      await localParticipant.unpublishTrack(track, false);
+      await localParticipant.publishTrack(
+        track,
+        getScreenSharePublishOptions(),
+      );
+    } catch (err) {
+      showToast("Ekran paylaşımı kalitesi güncellenemedi.", "error");
+    }
+  }, [localParticipant, showToast]);
+
+  const applyCameraSettingsLive = useCallback(async () => {
+    if (!localParticipant || !localParticipant.isCameraEnabled) return;
+    try {
+      const pub = localParticipant.getTrackPublication(Track.Source.Camera);
+      const track = pub?.track;
+      if (!track) return;
+      const capture = getCameraCaptureOptions();
+      try {
+        await track.mediaStreamTrack.applyConstraints({
+          width: capture.resolution?.width,
+          height: capture.resolution?.height,
+        });
+      } catch {}
+      await localParticipant.unpublishTrack(track, false);
+      await localParticipant.publishTrack(track, getCameraPublishOptions());
+    } catch (err) {
+      showToast("Kamera kalitesi güncellenemedi.", "error");
+    }
+  }, [localParticipant, showToast]);
 
   const switchOutputDevice = useCallback(
     async (deviceId: string) => {
@@ -875,10 +944,11 @@ function ActiveRoomContent({
         if (!activeScreenShare) return null;
         return (
           <motion.div
+            ref={screenShareBoxRef}
             initial={{ opacity: 0, scale: 0.97 }}
             animate={{ opacity: 1, scale: 1 }}
             transition={{ duration: 0.25, ease: "easeOut" }}
-            className="w-full rounded-2xl overflow-hidden bg-black ring-1 ring-white/10 shadow-2xl"
+            className="relative w-full rounded-2xl overflow-hidden bg-black ring-1 ring-white/10 shadow-2xl"
           >
             <div className="flex items-center gap-2 px-4 py-2.5 bg-gray-900/80 backdrop-blur-sm">
               <span className="relative flex w-2 h-2">
@@ -890,9 +960,20 @@ function ActiveRoomContent({
                 {activeScreenShare.participant.identity} ekranını paylaşıyor
               </span>
             </div>
+            <button
+              onClick={handleScreenShareFullscreen}
+              title={isScreenShareFullscreen ? "Tam Ekrandan Çık" : "Tam Ekran"}
+              className="absolute top-3 right-3 z-10 p-2 rounded-full bg-black/50 hover:bg-black/70 text-white cursor-pointer"
+            >
+              {isScreenShareFullscreen ? (
+                <Minimize2 className="w-4 h-4" />
+              ) : (
+                <Maximize2 className="w-4 h-4" />
+              )}
+            </button>
             <VideoTrack
               trackRef={activeScreenShare}
-              className="w-full max-h-96 object-contain bg-black"
+              className={`w-full object-contain bg-black ${isScreenShareFullscreen ? "h-screen" : "max-h-96"}`}
             />
           </motion.div>
         );
@@ -1079,6 +1160,8 @@ function ActiveRoomContent({
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}
         onApplyLive={applyMicSettingsLive}
+        onApplyScreenShareLive={applyScreenShareSettingsLive}
+        onApplyCameraLive={applyCameraSettingsLive}
         switchOutputDevice={switchOutputDevice}
         onMediaKeyToggleChange={() => setMediaKeyVersion((v) => v + 1)}
       />
