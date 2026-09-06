@@ -23,6 +23,8 @@ const KEYS = {
   outputDeviceId: "relay_output_device",
   participantVolumes: "relay_participant_volumes",
   mediaKeyToggle: "relay_media_key_toggle",
+  watchPartyHighQuality: "relay_watch_party_high_quality",
+  screenShareHighQuality: "relay_screen_share_high_quality",
 } as const;
 
 const isBrowser = () => typeof window !== "undefined";
@@ -40,9 +42,7 @@ function writeRaw(key: string, value: string) {
   if (!isBrowser()) return;
   try {
     window.localStorage.setItem(key, value);
-  } catch {
-    // localStorage kapalı/dolu olabilir, sessizce yut
-  }
+  } catch {}
 }
 
 function readJson<T>(key: string, fallback: T): T {
@@ -229,4 +229,22 @@ export function clearStashedRoomPassword(roomName: string) {
   try {
     window.sessionStorage.removeItem(roomPasswordSessionKey(roomName));
   } catch {}
+}
+
+// --- Kalite/gecikme tercihleri (isteğe bağlı, varsayılan kapalı) ---
+
+export function getWatchPartyHighQuality(): boolean {
+  return readRaw(KEYS.watchPartyHighQuality) === "true";
+}
+
+export function setWatchPartyHighQuality(enabled: boolean) {
+  writeRaw(KEYS.watchPartyHighQuality, String(enabled));
+}
+
+export function getScreenShareHighQuality(): boolean {
+  return readRaw(KEYS.screenShareHighQuality) === "true";
+}
+
+export function setScreenShareHighQuality(enabled: boolean) {
+  writeRaw(KEYS.screenShareHighQuality, String(enabled));
 }

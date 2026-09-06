@@ -9,6 +9,7 @@ import {
   Sliders,
   Bell,
   Gamepad2,
+  ScreenShare,
 } from "lucide-react";
 import MicLevelMeter from "@/components/Room/MicLevelMeter";
 import DeviceSelect from "@/components/Room/DeviceSelect";
@@ -21,6 +22,7 @@ import {
   getMediaKeyToggleEnabled,
   getOutputDeviceId,
   getPttKey,
+  getScreenShareHighQuality,
   getSoundEffectsEnabled,
   setAudioProcessing,
   setBandwidthMode,
@@ -28,6 +30,7 @@ import {
   setMediaKeyToggleEnabled,
   setOutputDeviceId,
   setPttKey,
+  setScreenShareHighQuality,
   setSoundEffectsEnabled,
   type AudioProcessingSettings,
   type BandwidthMode,
@@ -85,6 +88,8 @@ export default function SettingsPanel({
     });
   const [soundEffects, setSoundEffectsState] = useState(true);
   const [mediaKeyToggle, setMediaKeyToggleState] = useState(true);
+  const [screenShareHighQuality, setScreenShareHighQualityState] =
+    useState(false);
   const testAudioRef = useRef<HTMLAudioElement | null>(null);
   const isTestingSoundRef = useRef(false);
   const supportsSinkId =
@@ -100,6 +105,7 @@ export default function SettingsPanel({
     setAudioProcessingState(getAudioProcessing());
     setSoundEffectsState(getSoundEffectsEnabled());
     setMediaKeyToggleState(getMediaKeyToggleEnabled());
+    setScreenShareHighQualityState(getScreenShareHighQuality());
 
     let cancelled = false;
 
@@ -291,6 +297,12 @@ export default function SettingsPanel({
     onMediaKeyToggleChange?.();
   };
 
+  const handleScreenShareQualityToggle = () => {
+    const next = !screenShareHighQuality;
+    setScreenShareHighQualityState(next);
+    setScreenShareHighQuality(next);
+  };
+
   return (
     <div
       className="fixed inset-0 z-[90] flex items-center justify-center bg-black/70 backdrop-blur-sm p-4 animate-in fade-in duration-200"
@@ -445,6 +457,30 @@ export default function SettingsPanel({
                 type="checkbox"
                 checked={mediaKeyToggle}
                 onChange={handleMediaKeyToggle}
+                className="w-4 h-4 accent-blue-500 cursor-pointer shrink-0"
+              />
+            </label>
+          </section>
+
+          {/* Ekran paylaşımı kalitesi */}
+          <section className="space-y-3">
+            <h3 className="flex items-center gap-2 text-sm font-semibold text-gray-300">
+              <ScreenShare className="w-4 h-4" /> Ekran Paylaşımı
+            </h3>
+            <label className="flex items-center justify-between bg-gray-900/60 border border-gray-800 rounded-xl px-4 py-3 cursor-pointer">
+              <div className="pr-4">
+                <span className="text-sm text-gray-200 block">
+                  Yüksek kalite (1080p / 30 fps)
+                </span>
+                <span className="text-xs text-gray-500">
+                  Daha net ve akıcı görüntü, daha fazla veri kullanır. Oyun
+                  oynarken kapalı tutman önerilir.
+                </span>
+              </div>
+              <input
+                type="checkbox"
+                checked={screenShareHighQuality}
+                onChange={handleScreenShareQualityToggle}
                 className="w-4 h-4 accent-blue-500 cursor-pointer shrink-0"
               />
             </label>

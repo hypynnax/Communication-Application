@@ -1,7 +1,29 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import type { ReceivedChatMessage } from "@livekit/components-react";
+import {
+  useLocalParticipant,
+  type ReceivedChatMessage,
+} from "@livekit/components-react";
 import { Send, X } from "lucide-react";
+
+const NAME_COLORS = [
+  "text-blue-400",
+  "text-emerald-400",
+  "text-amber-400",
+  "text-pink-400",
+  "text-purple-400",
+  "text-cyan-400",
+  "text-orange-400",
+  "text-lime-400",
+];
+
+function colorForIdentity(identity: string): string {
+  let hash = 0;
+  for (let i = 0; i < identity.length; i++) {
+    hash = (hash * 31 + identity.charCodeAt(i)) >>> 0;
+  }
+  return NAME_COLORS[hash % NAME_COLORS.length];
+}
 
 export default function ChatPanel({
   open,
@@ -16,6 +38,7 @@ export default function ChatPanel({
   send: (message: string) => Promise<unknown>;
   isSending: boolean;
 }) {
+  const { localParticipant } = useLocalParticipant();
   const [text, setText] = useState("");
   const listRef = useRef<HTMLDivElement>(null);
 
@@ -46,20 +69,42 @@ export default function ChatPanel({
           <X className="w-3.5 h-3.5" />
         </button>
       </div>
-      <div ref={listRef} className="flex-1 overflow-y-auto px-4 py-2 space-y-2">
+      <div
+        ref={listRef}
+        className="flex-1 overflow-y-auto px-3 py-2 space-y-1.5"
+      >
         {chatMessages.length === 0 && (
           <p className="text-xs text-gray-600 text-center pt-6">
             Henüz mesaj yok.
           </p>
         )}
-        {chatMessages.map((m) => (
-          <div key={m.id} className="text-sm leading-snug">
-            <span className="font-semibold text-blue-400">
-              {m.from?.identity ?? "?"}:{" "}
-            </span>
-            <span className="text-gray-200 break-words">{m.message}</span>
-          </div>
-        ))}
+        {chatMessages.map((m) => {
+          const identity = m.from?.identity ?? "?";
+          const isMine = identity === localParticipant.identity;
+          return (
+            <div
+              key={m.id}
+              className={`flex ${isMine ? "justify-end" : "justify-start"}`}
+            >
+              <div
+                className={`max-w-[80%] rounded-2xl px-3 py-1.5 text-sm ${
+                  isMine
+                    ? "bg-blue-500 text-white rounded-br-sm"
+                    : "bg-gray-800 text-gray-100 rounded-bl-sm"
+                }`}
+              >
+                {!isMine && (
+                  <div
+                    className={`text-xs font-semibold mb-0.5 ${colorForIdentity(identity)}`}
+                  >
+                    {identity}
+                  </div>
+                )}
+                <div className="break-words leading-snug">{m.message}</div>
+              </div>
+            </div>
+          );
+        })}
       </div>
       <div className="flex items-center gap-2 p-2 border-t border-gray-800 shrink-0">
         <input

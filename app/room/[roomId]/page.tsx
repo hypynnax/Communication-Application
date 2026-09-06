@@ -28,6 +28,8 @@ import {
   Lock,
   MessageSquare,
   ScreenShare,
+  Maximize2,
+  Minimize2,
 } from "lucide-react";
 import Navbar from "@/components/Base/Navbar";
 import SettingsPanel from "@/components/Room/SettingsPanel";
@@ -309,7 +311,21 @@ function ActiveRoomContent({
   const [chatOpen, setChatOpen] = useState(false);
   const [hasUnreadChat, setHasUnreadChat] = useState(false);
   const [watchPartyOpen, setWatchPartyOpen] = useState(false);
+  const [expandedCameraSid, setExpandedCameraSid] = useState<string | null>(
+    null,
+  );
   const [mediaKeyVersion, setMediaKeyVersion] = useState(0);
+
+  useEffect(() => {
+    if (!expandedCameraSid) return;
+    const stillActive = videoTracks.some(
+      (t) =>
+        t.source === Track.Source.Camera &&
+        t.participant.sid === expandedCameraSid &&
+        !t.publication?.isMuted,
+    );
+    if (!stillActive) setExpandedCameraSid(null);
+  }, [videoTracks, expandedCameraSid]);
 
   const micOnSoundRef = useRef<HTMLAudioElement | null>(null);
   const micOffSoundRef = useRef<HTMLAudioElement | null>(null);
@@ -896,9 +912,12 @@ function ActiveRoomContent({
             const initial = p.identity
               ? p.identity.charAt(0).toUpperCase()
               : "?";
+
             const camTrack = videoTracks.find(
               (t) =>
-                t.source === Track.Source.Camera && t.participant.sid === p.sid,
+                t.source === Track.Source.Camera &&
+                t.participant.sid === p.sid &&
+                !t.publication?.isMuted,
             );
 
             return (
@@ -911,12 +930,19 @@ function ActiveRoomContent({
                 }`}
               >
                 {camTrack ? (
-                  <div className="w-full h-28 rounded-xl overflow-hidden mb-3 bg-black">
+                  <button
+                    onClick={() => setExpandedCameraSid(p.sid)}
+                    title="Büyüt"
+                    className="w-full h-28 rounded-xl overflow-hidden mb-3 bg-black cursor-pointer group relative"
+                  >
                     <VideoTrack
                       trackRef={camTrack}
                       className="w-full h-full object-cover"
                     />
-                  </div>
+                    <span className="absolute inset-0 flex items-center justify-center bg-black/0 group-hover:bg-black/30 transition-colors">
+                      <Maximize2 className="w-5 h-5 text-white opacity-0 group-hover:opacity-100 transition-opacity" />
+                    </span>
+                  </button>
                 ) : (
                   <div
                     className={`w-16 h-16 rounded-full flex items-center justify-center font-bold text-xl mb-3 ${
@@ -1064,6 +1090,43 @@ function ActiveRoomContent({
         send={sendChatMessage}
         isSending={isSendingChat}
       />
+
+      {(() => {
+        if (!expandedCameraSid) return null;
+        const expandedTrack = videoTracks.find(
+          (t) =>
+            t.source === Track.Source.Camera &&
+            t.participant.sid === expandedCameraSid &&
+            !t.publication?.isMuted,
+        );
+        if (!expandedTrack) return null;
+        return (
+          <div
+            className="fixed inset-0 z-[92] flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 animate-in fade-in duration-200"
+            onClick={() => setExpandedCameraSid(null)}
+          >
+            <div
+              className="w-full max-w-3xl aspect-video rounded-2xl overflow-hidden bg-black ring-1 ring-white/10 shadow-2xl relative animate-in fade-in zoom-in-95 duration-200"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <VideoTrack
+                trackRef={expandedTrack}
+                className="w-full h-full object-contain"
+              />
+              <div className="absolute top-3 left-3 text-sm font-medium text-white bg-black/50 px-3 py-1 rounded-full">
+                {expandedTrack.participant.identity}
+              </div>
+              <button
+                onClick={() => setExpandedCameraSid(null)}
+                title="Küçült"
+                className="absolute top-3 right-3 p-2 rounded-full bg-black/50 hover:bg-black/70 text-white cursor-pointer"
+              >
+                <Minimize2 className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }

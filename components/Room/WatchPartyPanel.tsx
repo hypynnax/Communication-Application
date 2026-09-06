@@ -1,8 +1,8 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useDataChannel, useLocalParticipant } from "@livekit/components-react";
 import type { DataPublishOptions } from "livekit-client";
-import { Clapperboard, Link2, X } from "lucide-react";
+import { Clapperboard, Gauge, Link2, X } from "lucide-react";
 import { useToast } from "@/components/Room/ToastProvider";
 import {
   extractYouTubeId,
@@ -10,11 +10,17 @@ import {
   YT_PLAYER_STATE,
   type YTPlayer,
 } from "@/lib/youtube";
+import { detectVideoSourceKind } from "@/lib/videoSource";
 import { requestMediaSessionReclaim } from "@/lib/mediaSessionBus";
+import {
+  getWatchPartyHighQuality,
+  setWatchPartyHighQuality,
+} from "@/lib/preferences";
 
 type VideoSource =
   | { kind: "file"; url: string }
-  | { kind: "youtube"; id: string };
+  | { kind: "youtube"; id: string }
+  | { kind: "iframe"; url: string };
 
 type WatchPartyOutbound =
   | ({ type: "load" } & VideoSource)
@@ -28,10 +34,22 @@ type WatchPartyOutbound =
 
 type WatchPartyMessage = WatchPartyOutbound & { by: string };
 
+function toVideoSource(msg: {
+  kind: VideoSource["kind"];
+  url?: string;
+  id?: string;
+}): VideoSource {
+  if (msg.kind === "youtube") return { kind: "youtube", id: msg.id! };
+  if (msg.kind === "file") return { kind: "file", url: msg.url! };
+  return { kind: "iframe", url: msg.url! };
+}
+
 const TOPIC = "watch-party";
 const SUPPRESS_WINDOW_MS = 500;
-const HEARTBEAT_MS = 8000;
-const DRIFT_CORRECTION_THRESHOLD_S = 1.5;
+const HEARTBEAT_MS_NORMAL = 8000;
+const HEARTBEAT_MS_HIGH_QUALITY = 3000;
+const DRIFT_THRESHOLD_S_NORMAL = 1.5;
+const DRIFT_THRESHOLD_S_HIGH_QUALITY = 0.4;
 
 export default function WatchPartyPanel({
   open,
@@ -45,6 +63,7 @@ export default function WatchPartyPanel({
   const [source, setSource] = useState<VideoSource | null>(null);
   const [urlInput, setUrlInput] = useState("");
   const [youtubeReady, setYoutubeReady] = useState(false);
+  const [highQuality, setHighQualityState] = useState(false);
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const youtubeContainerRef = useRef<HTMLDivElement>(null);
@@ -55,17 +74,36 @@ export default function WatchPartyPanel({
     null,
   );
   const lastYtStateRef = useRef<number | null>(null);
+  const sourceRef = useRef<VideoSource | null>(null);
+  const highQualityRef = useRef(false);
   const rawSendRef = useRef<
     ((payload: Uint8Array, options: DataPublishOptions) => Promise<void>) | null
   >(null);
 
-  const send = (msg: WatchPartyOutbound) => {
-    const full = { ...msg, by: localParticipant.identity } as WatchPartyMessage;
-    rawSendRef.current?.(new TextEncoder().encode(JSON.stringify(full)), {
-      reliable: true,
-      topic: TOPIC,
-    });
-  };
+  useEffect(() => {
+    setHighQualityState(getWatchPartyHighQuality());
+  }, []);
+
+  useEffect(() => {
+    sourceRef.current = source;
+  }, [source]);
+  useEffect(() => {
+    highQualityRef.current = highQuality;
+  }, [highQuality]);
+
+  const send = useCallback(
+    (msg: WatchPartyOutbound) => {
+      const full = {
+        ...msg,
+        by: localParticipant.identity,
+      } as WatchPartyMessage;
+      rawSendRef.current?.(new TextEncoder().encode(JSON.stringify(full)), {
+        reliable: true,
+        topic: TOPIC,
+      });
+    },
+    [localParticipant.identity],
+  );
 
   const applyRemote = (fn: () => void) => {
     suppressUntilRef.current = Date.now() + SUPPRESS_WINDOW_MS;
@@ -75,14 +113,15 @@ export default function WatchPartyPanel({
   const shouldBroadcast = () => Date.now() > suppressUntilRef.current;
 
   const getCurrentTime = (): number => {
-    if (source?.kind === "youtube")
+    const current = sourceRef.current;
+    if (current?.kind === "youtube")
       return playerRef.current?.getCurrentTime() ?? 0;
     return videoRef.current?.currentTime ?? 0;
   };
 
   const applyPlayAt = (time: number) => {
     applyRemote(() => {
-      if (source?.kind === "youtube") {
+      if (sourceRef.current?.kind === "youtube") {
         playerRef.current?.seekTo(time, true);
         playerRef.current?.playVideo();
       } else if (videoRef.current) {
@@ -94,7 +133,7 @@ export default function WatchPartyPanel({
 
   const applyPauseAt = (time: number) => {
     applyRemote(() => {
-      if (source?.kind === "youtube") {
+      if (sourceRef.current?.kind === "youtube") {
         playerRef.current?.seekTo(time, true);
         playerRef.current?.pauseVideo();
       } else if (videoRef.current) {
@@ -106,7 +145,7 @@ export default function WatchPartyPanel({
 
   const applySeekTo = (time: number) => {
     applyRemote(() => {
-      if (source?.kind === "youtube") {
+      if (sourceRef.current?.kind === "youtube") {
         playerRef.current?.seekTo(time, true);
       } else if (videoRef.current) {
         videoRef.current.currentTime = time;
@@ -114,22 +153,14 @@ export default function WatchPartyPanel({
     });
   };
 
-  const { send: rawSend } = useDataChannel(TOPIC, (msg) => {
-    let parsed: WatchPartyMessage;
-    try {
-      parsed = JSON.parse(new TextDecoder().decode(msg.payload));
-    } catch {
-      return;
-    }
+  const messageHandlerRef = useRef<(msg: WatchPartyMessage) => void>(() => {});
+  const handleMessage = (parsed: WatchPartyMessage) => {
     if (parsed.by === localParticipant.identity) return;
+    const current = sourceRef.current;
 
     switch (parsed.type) {
       case "load":
-        setSource(
-          parsed.kind === "youtube"
-            ? { kind: "youtube", id: parsed.id }
-            : { kind: "file", url: parsed.url },
-        );
+        setSource(toVideoSource(parsed));
         showToast(`${parsed.by} bir video yükledi.`, "info");
         break;
       case "play":
@@ -141,47 +172,62 @@ export default function WatchPartyPanel({
       case "seek":
         applySeekTo(parsed.time);
         break;
-      case "heartbeat":
-        if (
-          Math.abs(getCurrentTime() - parsed.time) >
-          DRIFT_CORRECTION_THRESHOLD_S
-        ) {
+      case "heartbeat": {
+        const threshold = highQualityRef.current
+          ? DRIFT_THRESHOLD_S_HIGH_QUALITY
+          : DRIFT_THRESHOLD_S_NORMAL;
+        if (Math.abs(getCurrentTime() - parsed.time) > threshold) {
           applySeekTo(parsed.time);
         }
         break;
+      }
       case "clear":
         setSource(null);
         showToast(`${parsed.by} videoyu kapattı.`, "info");
         break;
       case "sync-request":
-        if (source) {
+        if (current) {
           send({
             type: "sync-response",
-            ...source,
+            ...current,
             time: getCurrentTime(),
             playing:
-              source.kind === "youtube"
+              current.kind === "youtube"
                 ? playerRef.current?.getPlayerState() ===
                   YT_PLAYER_STATE.PLAYING
-                : !videoRef.current?.paused,
+                : current.kind === "file"
+                  ? !videoRef.current?.paused
+                  : true,
           } as WatchPartyOutbound);
         }
         break;
       case "sync-response":
-        if (!source) {
+        if (!current) {
           pendingSyncRef.current = {
             time: parsed.time,
             playing: parsed.playing,
           };
-          setSource(
-            parsed.kind === "youtube"
-              ? { kind: "youtube", id: parsed.id }
-              : { kind: "file", url: parsed.url },
-          );
+          setSource(toVideoSource(parsed));
         }
         break;
     }
+  };
+
+  useEffect(() => {
+    messageHandlerRef.current = handleMessage;
   });
+
+  const stableOnMessage = useCallback((msg: { payload: Uint8Array }) => {
+    let parsed: WatchPartyMessage;
+    try {
+      parsed = JSON.parse(new TextDecoder().decode(msg.payload));
+    } catch {
+      return;
+    }
+    messageHandlerRef.current(parsed);
+  }, []);
+
+  const { send: rawSend } = useDataChannel(TOPIC, stableOnMessage);
 
   useEffect(() => {
     rawSendRef.current = rawSend;
@@ -193,7 +239,7 @@ export default function WatchPartyPanel({
       send({ type: "sync-request" });
     }
     if (!open) hasRequestedSyncRef.current = false;
-  }, [open, source]);
+  }, [open, source, send]);
 
   useEffect(() => {
     if (source?.kind !== "youtube") return;
@@ -207,6 +253,11 @@ export default function WatchPartyPanel({
         playerVars: { playsinline: 1 },
         events: {
           onReady: () => {
+            if (highQualityRef.current) {
+              try {
+                playerRef.current?.setPlaybackQuality("hd1080");
+              } catch {}
+            }
             const pending = pendingSyncRef.current;
             if (pending) {
               pendingSyncRef.current = null;
@@ -245,33 +296,63 @@ export default function WatchPartyPanel({
   }, [source?.kind === "youtube" ? source.id : null]);
 
   useEffect(() => {
-    if (!source) return;
+    if (!source || source.kind === "iframe") return;
+    const heartbeatMs = highQuality
+      ? HEARTBEAT_MS_HIGH_QUALITY
+      : HEARTBEAT_MS_NORMAL;
     const interval = window.setInterval(() => {
       const isPlaying =
         source.kind === "youtube"
           ? playerRef.current?.getPlayerState() === YT_PLAYER_STATE.PLAYING
           : videoRef.current && !videoRef.current.paused;
       if (isPlaying) send({ type: "heartbeat", time: getCurrentTime() });
-    }, HEARTBEAT_MS);
+    }, heartbeatMs);
     return () => window.clearInterval(interval);
-  }, [source]);
+  }, [source, highQuality]);
 
   const handleLoad = () => {
     const trimmed = urlInput.trim();
     if (!trimmed) return;
-    const youtubeId = extractYouTubeId(trimmed);
-    const newSource: VideoSource = youtubeId
-      ? { kind: "youtube", id: youtubeId }
-      : { kind: "file", url: trimmed };
+    const kind = detectVideoSourceKind(trimmed);
+    const youtubeId = kind === "youtube" ? extractYouTubeId(trimmed) : null;
+    const newSource: VideoSource =
+      kind === "youtube" && youtubeId
+        ? { kind: "youtube", id: youtubeId }
+        : kind === "file"
+          ? { kind: "file", url: trimmed }
+          : { kind: "iframe", url: trimmed };
     setSource(newSource);
     setUrlInput("");
     send({ type: "load", ...newSource });
+    if (newSource.kind === "iframe") {
+      showToast(
+        "Bu bağlantı senkronize oynatmayı desteklemeyebilir; birçok site kendini başka sayfalar içinde göstermeyi engelliyor.",
+        "info",
+      );
+    }
   };
 
   const handleClear = () => {
     setSource(null);
     send({ type: "clear" });
     requestMediaSessionReclaim();
+  };
+
+  const handleQualityToggle = () => {
+    const next = !highQuality;
+    setHighQualityState(next);
+    setWatchPartyHighQuality(next);
+    if (next && source?.kind === "youtube" && playerRef.current) {
+      try {
+        playerRef.current.setPlaybackQuality("hd1080");
+      } catch {}
+    }
+    showToast(
+      next
+        ? "Yüksek kalite/düşük gecikme modu açık: daha sık senkronize edilecek."
+        : "Verimli mod açık.",
+      "info",
+    );
   };
 
   if (!open) return null;
@@ -290,21 +371,38 @@ export default function WatchPartyPanel({
             <span className="text-lg font-bold text-white flex items-center gap-2">
               <Clapperboard className="w-5 h-5 text-blue-400" /> Birlikte İzle
             </span>
-            <button
-              onClick={onClose}
-              className="p-2 rounded-full hover:bg-gray-800 text-gray-400 hover:text-white cursor-pointer"
-            >
-              <X className="w-4 h-4" />
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                onClick={handleQualityToggle}
+                title="Yüksek kalite/düşük gecikme (daha fazla veri kullanır)"
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition-colors ${
+                  highQuality
+                    ? "bg-blue-500/20 text-blue-400 border border-blue-500/40"
+                    : "bg-gray-800 text-gray-400 border border-gray-700 hover:text-gray-200"
+                }`}
+              >
+                <Gauge className="w-3.5 h-3.5" />
+                {highQuality ? "Yüksek Kalite" : "Verimli"}
+              </button>
+              <button
+                onClick={onClose}
+                className="p-2 rounded-full hover:bg-gray-800 text-gray-400 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
           </div>
 
           <div className="p-6 space-y-4">
             {!source ? (
               <div className="space-y-3">
                 <p className="text-sm text-gray-400">
-                  Bir YouTube linki ya da doğrudan bir video dosyası bağlantısı
-                  (.mp4, .webm vb.) yapıştır. Video her katılımcının kendi
-                  tarayıcısından oynatılır - ses kalitesini etkilemez.
+                  Bir YouTube linki, doğrudan bir video dosyası bağlantısı
+                  (.mp4, .webm vb.) ya da bir video/film sitesinin sayfa linkini
+                  yapıştır. Video her katılımcının kendi tarayıcısından
+                  oynatılır - ses kalitesini etkilemez. YouTube ve dosya
+                  linkleri için oynat/duraklat herkese senkronize edilir; diğer
+                  sitelerde bu garanti edilemez (siteye bağlıdır).
                 </p>
                 <div className="flex gap-2">
                   <div className="flex-1 flex items-center gap-2 bg-gray-900 border border-gray-800 rounded-xl px-3 focus-within:border-blue-500 transition-colors">
@@ -340,6 +438,13 @@ export default function WatchPartyPanel({
                         </div>
                       )}
                     </div>
+                  ) : source.kind === "iframe" ? (
+                    <iframe
+                      src={source.url}
+                      className="w-full h-full border-0"
+                      allow="autoplay; fullscreen; picture-in-picture"
+                      referrerPolicy="no-referrer"
+                    />
                   ) : (
                     <video
                       ref={videoRef}
@@ -385,6 +490,13 @@ export default function WatchPartyPanel({
                     />
                   )}
                 </div>
+                {source.kind === "iframe" && (
+                  <p className="text-xs text-gray-500">
+                    Bu site senkronize oynatmayı desteklemeyebilir; her
+                    katılımcı kendi ilerlemesini kendisi kontrol edebilir. Bazı
+                    siteler kendini burada hiç göstermeyebilir.
+                  </p>
+                )}
                 <button
                   onClick={handleClear}
                   className="text-xs text-gray-500 hover:text-red-400 cursor-pointer transition-colors"

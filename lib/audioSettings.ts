@@ -9,6 +9,7 @@ import {
   getAudioProcessing,
   getBandwidthMode,
   getInputDeviceId,
+  getScreenShareHighQuality,
   type BandwidthMode,
 } from "@/lib/preferences";
 
@@ -79,9 +80,15 @@ export function getCameraPublishOptions(): TrackPublishOptions {
   };
 }
 
+function getScreenSharePreset() {
+  return getScreenShareHighQuality()
+    ? ScreenSharePresets.h1080fps30
+    : ScreenSharePresets.h720fps5;
+}
+
 export function getScreenShareCaptureOptions(): ScreenShareCaptureOptions {
   return {
-    resolution: ScreenSharePresets.h720fps5.resolution,
+    resolution: getScreenSharePreset().resolution,
     audio: false,
     contentHint: "text",
   };
@@ -89,7 +96,7 @@ export function getScreenShareCaptureOptions(): ScreenShareCaptureOptions {
 
 export function getScreenSharePublishOptions(): TrackPublishOptions {
   return {
-    screenShareEncoding: ScreenSharePresets.h720fps5.encoding,
+    screenShareEncoding: getScreenSharePreset().encoding,
     videoCodec: "vp8",
     simulcast: false,
   };
